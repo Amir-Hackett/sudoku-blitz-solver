@@ -1,94 +1,122 @@
 import os
 
 ALL = 0x1FF
-ROWS = tuple(tuple(r * 9 + c for c in range(9)) for r in range(9))
-COLS = tuple(tuple(r * 9 + c for r in range(9)) for c in range(9))
-BOXES = tuple(tuple((br + dr) * 9 + bc + dc for dr in range(3) for dc in range(3))
-              for br in (0, 3, 6) for bc in (0, 3, 6))
-UNITS = ROWS + COLS + BOXES
-PEERS = tuple(tuple(sorted({j for u in UNITS if i in u for j in u} - {i})) for i in range(81))
-BIT2DIG = {1 << d: str(d + 1) for d in range(9)}
+# For each cell: (row unit, column unit, box unit) indices into the 27 used-masks.
+RCB = tuple((i // 9, 9 + i % 9, 18 + (i // 27) * 3 + (i % 9) // 3) for i in range(81))
+UNITS = (tuple(tuple(r * 9 + c for c in range(9)) for r in range(9))
+         + tuple(tuple(r * 9 + c for r in range(9)) for c in range(9))
+         + tuple(tuple((br + dr) * 9 + bc + dc for dr in range(3) for dc in range(3))
+                 for br in (0, 3, 6) for bc in (0, 3, 6)))
+POP = tuple(bin(m).count('1') for m in range(512))
+CH = {1 << d: str(d + 1) for d in range(9)}
+BIT = {str(d + 1): 1 << d for d in range(9)}
 
 
-def assign(cand, i, bit, queue):
-    cand[i] = bit
-    for p in PEERS[i]:
-        m = cand[p]
-        if m & bit:
-            m ^= bit
-            if not m:
-                return False
-            cand[p] = m
-            if not m & (m - 1):
-                queue.append(p)
-    return True
-
-
-def propagate(cand, queue):
+def search(g, U, empties, RCB=RCB, ALL=ALL, UNITS=UNITS, POP=POP):
+    # g: 81 placed bits (0 = empty); U: 27 used-masks (rows, cols, boxes).
+    M = [0] * 81
     while True:
-        while queue:
-            i = queue.pop()
-            if not assign(cand, i, cand[i], queue):
-                return False
-        # hidden singles
-        for u in UNITS:
-            once = 0
-            twice = 0
-            for i in u:
-                m = cand[i]
+        # naked singles to a fixpoint; candidates recomputed from U
+        while True:
+            rest = []
+            placed = False
+            for i in empties:
+                a, b, c = RCB[i]
+                m = ALL ^ (U[a] | U[b] | U[c])
+                if not m:
+                    return None
+                if m & (m - 1):
+                    rest.append(i)
+                    M[i] = m
+                else:
+                    g[i] = m
+                    M[i] = 0
+                    U[a] |= m
+                    U[b] |= m
+                    U[c] |= m
+                    placed = True
+            empties = rest
+            if not placed:
+                break
+        if not empties:
+            return g
+        # hidden singles; M is exact here (last pass placed nothing) and only
+        # grows stale-superset as this scan places, which keeps it sound
+        hidden = False
+        for k in range(27):
+            once = twice = 0
+            for i in UNITS[k]:
+                m = M[i]
                 twice |= once & m
                 once |= m
-            if once != ALL:
-                return False
-            only = once & ~twice
-            if only:
-                for i in u:
-                    m = cand[i] & only
-                    if m and cand[i] != m:
-                        if m & (m - 1):
-                            return False
-                        cand[i] = m
-                        queue.append(i)
-        if not queue:
-            return True
-
-
-def solve(cand, queue):
-    if not propagate(cand, queue):
-        return None
-    best = -1
-    bestn = 10
-    for i in range(81):
-        m = cand[i]
-        if m & (m - 1):
-            n = bin(m).count('1')
-            if n < bestn:
-                best, bestn = i, n
+            if once | U[k] != ALL:
+                return None
+            only = once & ~twice & ~U[k]
+            while only:
+                bit = only & -only
+                only ^= bit
+                for i in UNITS[k]:
+                    if M[i] & bit:
+                        break
+                else:
+                    return None
+                a, b, c = RCB[i]
+                if (U[a] | U[b] | U[c]) & bit:
+                    return None
+                g[i] = bit
+                M[i] = 0
+                U[a] |= bit
+                U[b] |= bit
+                U[c] |= bit
+                hidden = True
+        if hidden:
+            empties = [i for i in empties if not g[i]]
+            continue
+        # guess on the cell with the fewest candidates
+        best = empties[0]
+        bn = 10
+        for i in empties:
+            n = POP[M[i]]
+            if n < bn:
+                best, bn = i, n
                 if n == 2:
                     break
-    if best < 0:
-        return cand
-    m = cand[best]
-    while m:
-        bit = m & -m
-        m ^= bit
-        c2 = cand[:]
-        c2[best] = bit
-        r = solve(c2, [best])
-        if r is not None:
-            return r
-    return None
+        m = M[best]
+        a, b, c = RCB[best]
+        rest = [i for i in empties if i != best]
+        while m:
+            bit = m & -m
+            m ^= bit
+            g2 = g[:]
+            U2 = U[:]
+            g2[best] = bit
+            U2[a] |= bit
+            U2[b] |= bit
+            U2[c] |= bit
+            r = search(g2, U2, rest)
+            if r is not None:
+                return r
+        return None
 
 
 def solve_puzzle(p):
-    cand = [ALL] * 81
-    queue = []
+    if '.' not in p:
+        return p
+    g = [0] * 81
+    U = [0] * 27
+    empties = []
     for i, ch in enumerate(p):
-        if ch != '.':
-            cand[i] = 1 << (ord(ch) - 49)
-            queue.append(i)
-    r = solve(cand, queue)
-    return ''.join(BIT2DIG[b] for b in r)
+        if ch == '.':
+            empties.append(i)
+        else:
+            m = BIT[ch]
+            g[i] = m
+            a, b, c = RCB[i]
+            U[a] |= m
+            U[b] |= m
+            U[c] |= m
+    r = search(g, U, empties)
+    return ''.join([CH[m] for m in r])
 
 
 def main():
@@ -98,7 +126,13 @@ def main():
     with open(os.path.join(in_dir, name)) as f:
         data = f.read().split()
     t = int(data[0])
-    out = [solve_puzzle(p) for p in data[1:1 + t]]
+    cache = {}
+    out = []
+    for p in data[1:1 + t]:
+        s = cache.get(p)
+        if s is None:
+            s = cache[p] = solve_puzzle(p)
+        out.append(s)
     with open(os.path.join(out_dir, name[:-3] + '.out'), 'w') as f:
         f.write('\n'.join(out) + '\n')
 
