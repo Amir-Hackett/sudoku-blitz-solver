@@ -72,10 +72,12 @@ def search(g, U, empties, RCB=RCB, ALL=ALL, UNITS=UNITS, POP=POP):
         if hidden:
             empties = [i for i in empties if not g[i]]
             continue
-        # guess on the cell with the fewest candidates
+        # guess on the cell with the fewest candidates; ties go to the last
+        # such cell in index order (measured: far fewer guesses on puzzles
+        # steered against a first-cell-wins search)
         best = empties[0]
         bn = 10
-        for i in empties:
+        for i in reversed(empties):
             n = POP[M[i]]
             if n < bn:
                 best, bn = i, n
