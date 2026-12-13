@@ -137,6 +137,8 @@ def main():
         out.append(s)
     with open(os.path.join(out_dir, name[:-3] + '.out'), 'w') as f:
         f.write('\n'.join(out) + '\n')
+    # file is closed and flushed; skip interpreter teardown
+    os._exit(0)
 
 
 if __name__ == '__main__':
